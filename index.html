@@ -341,6 +341,10 @@ input.campo-codigo { text-align: center; font: 600 26px var(--mono); letter-spac
 .res-linha .res-erro { color: var(--erro); font-family: var(--fonte); font-weight: 800; }
 .res-linha.incerto .res-erro { color: var(--alerta); }
 .cad-bloco { display: grid; gap: 14px; }
+.cad-explica { margin: -4px 0 0; font-size: 14px; color: var(--areia-escura); font-weight: 600; }
+.cad-cloudfy-msg { font-size: 14px; font-weight: 700; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.cad-cloudfy-msg .ok { color: var(--ok); } .cad-cloudfy-msg .ruim { color: var(--erro); } .cad-cloudfy-msg .aviso { color: var(--alerta); }
+.cad-linha .do-cloudfy { font-size: 12px; font-weight: 800; color: var(--areia-escura); white-space: nowrap; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } .tecla.bateu { transform: none; } }
 @media (max-width: 340px) { .teclado { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -398,6 +402,13 @@ input.campo-codigo { text-align: center; font: 600 26px var(--mono); letter-spac
     <div class="cartao cad-topo">
       <span id="cad-lista-info">A lista de produtos do Cloudfy ainda não foi baixada neste aparelho.</span>
       <button class="btn btn-sec" id="btn-baixar" type="button">Baixar lista de produtos</button>
+    </div>
+    <div class="cartao cad-bloco" id="cad-cloudfy" hidden>
+      <h2>Produções do Cloudfy</h2>
+      <p class="cad-explica">A aba Produção mostra sozinha os produtos dos grupos de pré-pesagem do Cloudfy que têm ficha técnica.
+        Criou, mudou ou tirou um kit no Cloudfy? Toque em Atualizar.</p>
+      <button class="btn btn-sec" id="btn-atualizar-producoes" type="button">Atualizar produções do Cloudfy</button>
+      <div class="cad-cloudfy-msg" id="cad-cloudfy-msg" aria-live="polite" hidden></div>
     </div>
     <form class="cartao" id="form-cad" novalidate>
       <h2 id="cad-form-titulo">Nova produção</h2>
@@ -646,6 +657,7 @@ async function apiReal(cfg) {
     async conferirProduto(produto) { return await chamar({ acao: "conferir_produto", produto }); },
     async salvarItem(dados) { return await chamar({ acao: "salvar_item", ...dados }); },
     async apagarItem(id) { return await chamar({ acao: "apagar_item", id }); },
+    async atualizarProducoes() { return await chamar({ acao: "atualizar_producoes" }); },
     // tela Aparelhos (idem)
     async aparelhos() { return await chamar({ acao: "aparelhos" }); },
     async novoConvite(d) { return await chamar({ acao: "novo_convite", ...d }); },
@@ -677,7 +689,7 @@ function apiDemo(D) {
     aparelho() { return eu; },
     async eu() { return eu; },
     async esquecer() {},
-    async carregar() { return { itens: D.variedades.filter((v) => v.ativo !== false), situacao: SIT, admin: true, aparelho: eu, modos: D.modos || ["producao"], um_para_um: D.um_para_um === true }; },
+    async carregar() { return { itens: D.variedades.filter((v) => v.ativo !== false), situacao: SIT, admin: true, aparelho: eu, modos: D.modos || ["producao"], um_para_um: D.um_para_um === true, producao_do_cloudfy: D.producao_do_cloudfy === true }; },
     async transformar(corpo) { // na demonstração, cada par "entra"; nada vai para o Cloudfy
       await espera(1200);
       const ja = lancados.find((l) => l.chave === corpo.chave);
@@ -763,6 +775,12 @@ function apiDemo(D) {
       return { ok: true };
     },
     async apagarItem(id) { await espera(300); const v = D.variedades.find((x) => x.id === id); if (v) v.ativo = false; return { ok: true }; },
+    async atualizarProducoes() { // na demonstração, as produções que já estão no app "continuam"
+      await espera(900);
+      const ps = D.variedades.filter((v) => (v.tipo || "producao") === "producao" && v.ativo !== false);
+      return { ok: true, grupo: "PRE PESAGEM", no_grupo: ps.length + 2, sem_ficha: [{ codigo: "10738", nome: "PRE-AÇÚCAR" }, { codigo: "10747", nome: "PRE-FERMENTO QUÍMICO" }],
+        incluidos: [], mantidos: ps.map((v) => ({ codigo: v.produto, nome: v.produto_nome, item: v.item, reativado: false, provisoria: false })), desativados: [] };
+    },
   };
 }
 
@@ -770,7 +788,7 @@ function apiDemo(D) {
 const E = { api: null, variedades: [], filtro: "Todos", carrinho: new Map(), data: hojeISO(), enviando: false, ultimo: null,
   situacao: 10, admin: false, produtos: null, produtosEm: null,
   // abas (01/12/2026): "producao" (Produção em lote) e/ou "transformacao" (Transformação simples); cada aba tem o seu extrato
-  modos: ["producao"], modo: "producao", umParaUm: false,
+  modos: ["producao"], modo: "producao", umParaUm: false, producaoCloudfy: false,
   // a "chave" de cada extrato é por aba: trocar de aba não perde a chave de um envio que ficou sem resposta
   // (é ela que faz o servidor não repetir o que já entrou)
   chaves: { producao: null, transformacao: null },
@@ -1202,15 +1220,17 @@ async function abrirCadastro() {
   lerProdutosGuardados(); infoLista(); desenharCadastro();
   $("cad-erro").hidden = true; $("cad-produto").textContent = ""; $("cad-produto").className = "cad-produto";
   // o tipo começa no da aba aberta; só aparece a escolha no app que tem as duas abas
-  $("cad-tipo-caixa").hidden = E.modos.length < 2;
+  $("cad-tipo-caixa").hidden = E.modos.length < 2 || E.producaoCloudfy;
+  $("cad-cloudfy").hidden = !E.producaoCloudfy;
   const r = document.querySelector(`input[name="cad-tipo"][value="${E.modo}"]`); if (r) r.checked = true;
   aplicarTipoCadastro();
   ir("cadastro");
 }
-const tipoCadastro = () => (E.modos.length < 2 ? E.modos[0] : document.querySelector('input[name="cad-tipo"]:checked')?.value) || "producao";
+const tipoCadastro = () => (E.producaoCloudfy ? "transformacao" // as produções vêm do Cloudfy: aqui só transformação
+  : E.modos.length < 2 ? E.modos[0] : document.querySelector('input[name="cad-tipo"]:checked')?.value) || "producao";
 function aplicarTipoCadastro() {
   const t = tipoCadastro() === "transformacao";
-  $("cad-titulo").textContent = E.modos.length > 1 ? "Cadastro" : t ? "Cadastro de transformações" : "Cadastro de produções";
+  $("cad-titulo").textContent = E.modos.length > 1 && !E.producaoCloudfy ? "Cadastro" : t ? "Cadastro de transformações" : "Cadastro de produções";
   $("cad-form-titulo").textContent = t ? "Nova transformação" : "Nova produção";
   $("cad-item-rotulo").textContent = t ? "Transformação" : "Produção";
   $("cad-item").placeholder = t ? "Ex.: Peito de frango limpo" : "Ex.: Maionese de Alho";
@@ -1247,7 +1267,8 @@ function desenharCadastro() {
           <small>${eTransf(v)
             ? `transformação · sai ${fmtNum(v.origem_quantidade)} ${esc(undMin(v.origem_unidade))} de ${esc(v.origem_produto)} ${esc(v.origem_nome || "")} → entra ${fmtNum(v.quantidade)} ${esc(undMin(v.unidade))} de ${esc(v.produto)} ${esc(v.produto_nome || "")}`
             : `${E.modos.length > 1 ? "produção · " : ""}${esc(v.produto)} ${esc(v.produto_nome || "")} · 1 un = ${fmtNum(v.quantidade)} ${esc((v.unidade || "").toLowerCase())}`}</small></div>
-          <button class="btn-apagar" type="button" data-apagar="${v.id}">Apagar</button></div>`).join("")}
+          ${E.producaoCloudfy && !eTransf(v) ? `<span class="do-cloudfy">do Cloudfy</span>`
+            : `<button class="btn-apagar" type="button" data-apagar="${v.id}">Apagar</button>`}</div>`).join("")}
     </div>`).join("") : `<p class="vazio">Nenhuma produção cadastrada.</p>`;
   $("cad-lista").querySelectorAll("[data-apagar]").forEach((b) => b.addEventListener("click", () => pedirApagar(b)));
 }
@@ -1351,6 +1372,33 @@ async function salvarCadastro(ev) {
   } catch (e) {
     erro.textContent = e.message; erro.hidden = false;
   } finally { b.disabled = false; b.textContent = transf ? "Salvar transformação" : "Salvar produção"; }
+}
+
+/** Produções vindas do Cloudfy: o servidor lê o grupo de pré-pesagem e as fichas e acerta a aba Produção. */
+async function atualizarProducoes() {
+  const b = $("btn-atualizar-producoes"), caixa = $("cad-cloudfy-msg");
+  b.disabled = true; b.textContent = "Lendo o Cloudfy…"; caixa.hidden = true;
+  const linha = (cls, txt) => `<span class="${cls}">${esc(txt)}</span>`;
+  const lista = (xs, f) => xs.map(f).join(", ");
+  try {
+    const r = await E.api.atualizarProducoes();
+    await recarregarItens();
+    const ativas = r.incluidos.length + r.mantidos.length;
+    const partes = [linha("ok", `Pronto: ${ativas} produç${ativas === 1 ? "ão" : "ões"} na aba Produção.`)];
+    if (r.incluidos.length) partes.push(linha("ok", `Entraram: ${lista(r.incluidos, (x) => `${x.codigo} ${x.item}`)}.`));
+    const reat = r.mantidos.filter((x) => x.reativado);
+    if (reat.length) partes.push(linha("ok", `Voltaram: ${lista(reat, (x) => `${x.codigo} ${x.item}`)}.`));
+    if (r.desativados.length) partes.push(linha("aviso", `Saíram (não estão mais no grupo ou perderam a ficha): ${lista(r.desativados, (x) => `${x.codigo} ${x.item}`)}.`));
+    const prov = [...r.incluidos, ...r.mantidos].filter((x) => x.provisoria);
+    if (prov.length) partes.push(linha("aviso", `Com a ficha provisória "SEM FICHA": ${lista(prov, (x) => x.codigo)} (lança baixando o 999999).`));
+    if (!r.incluidos.length && !reat.length && !r.desativados.length) partes.push(linha("ok", "Nada mudou desde a última atualização."));
+    partes.push(`<span>${r.no_grupo} produto${r.no_grupo === 1 ? "" : "s"} nos grupos de pré-pesagem; ${r.sem_ficha.length} sem ficha técnica (ficam fora da aba Produção).</span>`);
+    caixa.innerHTML = partes.join("");
+  } catch (e) {
+    caixa.innerHTML = linha("ruim", `Não deu para atualizar: ${e.message}`);
+  } finally {
+    caixa.hidden = false; b.disabled = false; b.textContent = "Atualizar produções do Cloudfy";
+  }
 }
 
 /* ============================================================ aparelhos (administrador) */
@@ -1734,6 +1782,8 @@ async function entrarNoApp(eu) {
   if (!E.modos.length) E.modos = ["producao"];
   if (!E.modos.includes(E.modo)) E.modo = E.modos[0];
   E.umParaUm = j.um_para_um === true; // transformação 1 para 1 (Panetelli): o que sai acompanha o que entra
+  // produções vindas do Cloudfy (Panetelli, 03/12/2026): o Cadastro só cadastra transformação
+  E.producaoCloudfy = j.producao_do_cloudfy === true && E.modos.includes("producao");
   if (j.ensaio) { // função de ensaio: o acesso é de verdade, o lançamento fica desligado no servidor
     $("faixa-demo").textContent = "ENSAIO do acesso por aparelho: aqui o lançamento fica desligado. O app de verdade continua no endereço normal.";
     $("faixa-demo").hidden = false;
@@ -1754,6 +1804,7 @@ $("voltar-ap").addEventListener("click", () => { desenharPdv(); ir("pdv"); });
 $("form-convite").addEventListener("submit", gerarConvite);
 $("voltar-cad").addEventListener("click", () => { desenharPdv(); ir("pdv"); });
 $("btn-baixar").addEventListener("click", baixarProdutos);
+$("btn-atualizar-producoes").addEventListener("click", atualizarProducoes);
 $("cad-codigo").addEventListener("input", conferirCodigo);
 $("cad-origem").addEventListener("input", conferirOrigem);
 document.querySelectorAll('input[name="cad-tipo"]').forEach((r) => r.addEventListener("change", aplicarTipoCadastro));
