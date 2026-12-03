@@ -417,9 +417,9 @@ input.campo-codigo { text-align: center; font: 600 26px var(--mono); letter-spac
         <label class="opcao"><input type="radio" name="cad-tipo" value="producao" checked><span><b>Produção</b><small>lança a Produção em lote (o produto precisa de ficha técnica)</small></span></label>
         <label class="opcao"><input type="radio" name="cad-tipo" value="transformacao"><span><b>Transformação</b><small>sai um produto e entra outro (Transformação simples)</small></span></label>
       </fieldset>
-      <label for="cad-grupo">Grupo<input type="text" id="cad-grupo" list="dl-grupos" autocomplete="off" placeholder="Ex.: Molhos"></label>
+      <label for="cad-grupo"><span id="cad-grupo-rotulo">Grupo</span><input type="text" id="cad-grupo" list="dl-grupos" autocomplete="off" placeholder="Ex.: Molhos"></label>
       <label for="cad-item"><span id="cad-item-rotulo">Produção</span><input type="text" id="cad-item" list="dl-itens" autocomplete="off" placeholder="Ex.: Maionese de Alho"></label>
-      <label for="cad-rotulo">Porção (o que aparece grande no quadrado)<input type="text" id="cad-rotulo" autocomplete="off" placeholder="Ex.: 500 g · vazio se não tiver"></label>
+      <label for="cad-rotulo"><span id="cad-porcao-rotulo">Porção (o que aparece grande no quadrado)</span><input type="text" id="cad-rotulo" autocomplete="off" placeholder="Ex.: 500 g · vazio se não tiver"></label>
       <div class="cad-bloco" id="cad-origem-caixa" hidden>
         <label for="cad-origem">Código de referência do que SAI<input type="text" id="cad-origem" inputmode="numeric" autocomplete="off" placeholder="Ex.: 100500"></label>
         <p class="cad-produto" id="cad-origem-produto" aria-live="polite"></p>
@@ -1232,7 +1232,10 @@ function aplicarTipoCadastro() {
   const t = tipoCadastro() === "transformacao";
   $("cad-titulo").textContent = E.modos.length > 1 && !E.producaoCloudfy ? "Cadastro" : t ? "Cadastro de transformações" : "Cadastro de produções";
   $("cad-form-titulo").textContent = t ? "Nova transformação" : "Nova produção";
-  $("cad-item-rotulo").textContent = t ? "Transformação" : "Produção";
+  // nomes dos campos na transformação: pedido do Shimada em 03/12/2026 (Grupo App · Nome do botão · Porção padrão da transformação)
+  $("cad-grupo-rotulo").textContent = t ? "Grupo App" : "Grupo";
+  $("cad-item-rotulo").textContent = t ? "Nome do botão" : "Produção";
+  $("cad-porcao-rotulo").textContent = t ? "Porção padrão da transformação" : "Porção (o que aparece grande no quadrado)";
   $("cad-item").placeholder = t ? "Ex.: Peito de frango limpo" : "Ex.: Maionese de Alho";
   $("cad-origem-caixa").hidden = !t;
   $("cad-codigo-rotulo").textContent = t ? "Código de referência do que ENTRA" : "Código de referência no Cloudfy";
@@ -1354,7 +1357,7 @@ async function salvarCadastro(ev) {
   const d = { tipo, grupo: $("cad-grupo").value.trim(), item: $("cad-item").value.trim(), rotulo: $("cad-rotulo").value.trim(),
     produto: $("cad-codigo").value.trim(), quantidade: numBR($("cad-qtd").value),
     ...(transf ? { origem_produto: $("cad-origem").value.trim(), origem_quantidade: numBR($(E.umParaUm ? "cad-qtd" : "cad-origem-qtd").value) } : {}) };
-  const falta = !d.grupo ? "o grupo" : !d.item ? `o nome da ${transf ? "transformação" : "produção"}`
+  const falta = !d.grupo ? (transf ? "o Grupo App" : "o grupo") : !d.item ? (transf ? "o nome do botão" : "o nome da produção")
     : transf && !d.origem_produto ? "o código do que sai" : transf && !(d.origem_quantidade > 0) ? "quanto sai por toque"
     : !d.produto ? (transf ? "o código do que entra" : "o código de referência") : !(d.quantidade > 0) ? (transf ? "quanto entra por toque" : "quanto 1 unidade vale") : null;
   if (falta) { erro.textContent = `Falta ${falta}.`; erro.hidden = false; return; }
