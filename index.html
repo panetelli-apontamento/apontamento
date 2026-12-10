@@ -1842,6 +1842,8 @@ async function entrarNoApp(eu) {
   E.variedades = j.itens.map((v) => ({ ...v, id: Number(v.id) }));
   E.situacao = Number(j.situacao) === 20 ? 20 : 10;
   E.admin = !!j.admin;
+  // quem abre a tela Cadastro: o administrador, ou todos na empresa que liberou (o servidor manda "cadastro")
+  E.cadastro = E.admin || j.cadastro === true;
   // abas do app desta empresa (vem do servidor; quem não manda, como a função antiga da Pit, é só Produção)
   E.modos = (Array.isArray(j.modos) ? j.modos : ["producao"]).filter((m) => NOME_MODO[m]);
   if (!E.modos.length) E.modos = ["producao"];
@@ -1853,7 +1855,7 @@ async function entrarNoApp(eu) {
     $("faixa-demo").textContent = "ENSAIO do acesso por aparelho: aqui o lançamento fica desligado. O app de verdade continua no endereço normal.";
     $("faixa-demo").hidden = false;
   }
-  $("btn-cad").hidden = !E.admin;
+  $("btn-cad").hidden = !E.cadastro;
   $("btn-aparelhos").hidden = !E.admin;
   $("quem").classList.toggle("com-admin", E.admin);
   $("quem").hidden = false;
