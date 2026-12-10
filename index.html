@@ -203,6 +203,13 @@ input:focus { border-color: var(--laranja); outline: none; }
 .cad-produto.ok { color: var(--ok); }
 .cad-produto.ruim { color: var(--erro); }
 .cad-produto.aviso { color: var(--alerta); }
+/* busca de produto por nome ou código nos campos de código (pedido do Shimada em 10/12/2026) */
+.sugestoes { display: grid; gap: 4px; margin: -4px 0 0; max-height: 330px; overflow-y: auto; }
+.sugestao { text-align: left; border: 0; background: var(--papel); border-radius: 10px; min-height: 44px; padding: 6px 12px; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.sugestao.ativa { outline: 3px solid var(--laranja); outline-offset: -3px; }
+.sugestao b { font-family: var(--mono); margin-right: 4px; }
+.sugestao small { color: var(--areia-escura); }
+.sugestoes p { margin: 2px 0 0; font-size: 13px; font-weight: 700; color: var(--areia-escura); }
 .cad-grupo { display: grid; gap: 6px; }
 .cad-linha {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; align-items: center;
@@ -421,11 +428,13 @@ input.campo-codigo { text-align: center; font: 600 26px var(--mono); letter-spac
       <label for="cad-item"><span id="cad-item-rotulo">Produção</span><input type="text" id="cad-item" list="dl-itens" autocomplete="off" placeholder="Ex.: Maionese de Alho"></label>
       <label for="cad-rotulo"><span id="cad-porcao-rotulo">Porção (o que aparece grande no quadrado)</span><input type="text" id="cad-rotulo" autocomplete="off" placeholder="Ex.: 500 g · vazio se não tiver"></label>
       <div class="cad-bloco" id="cad-origem-caixa" hidden>
-        <label for="cad-origem">Código de referência do que SAI<input type="text" id="cad-origem" inputmode="numeric" autocomplete="off" placeholder="Ex.: 100500"></label>
+        <label for="cad-origem">Código de referência do que SAI<input type="text" id="cad-origem" autocomplete="off" placeholder="Digite o código ou o nome"></label>
+        <div class="sugestoes" id="cad-origem-sug" hidden></div>
         <p class="cad-produto" id="cad-origem-produto" aria-live="polite"></p>
         <label for="cad-origem-qtd" id="cad-origem-qtd-caixa">Quanto SAI por toque <span id="cad-origem-und"></span><input type="text" id="cad-origem-qtd" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1"></label>
       </div>
-      <label for="cad-codigo"><span id="cad-codigo-rotulo">Código de referência no Cloudfy</span><input type="text" id="cad-codigo" inputmode="numeric" autocomplete="off" placeholder="Ex.: 10217"></label>
+      <label for="cad-codigo"><span id="cad-codigo-rotulo">Código de referência no Cloudfy</span><input type="text" id="cad-codigo" autocomplete="off" placeholder="Digite o código ou o nome"></label>
+      <div class="sugestoes" id="cad-codigo-sug" hidden></div>
       <p class="cad-produto" id="cad-produto" aria-live="polite"></p>
       <label for="cad-qtd"><span id="cad-qtd-rotulo">Quanto 1 unidade vale no Cloudfy</span> <span id="cad-und"></span><input type="text" id="cad-qtd" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1 (porção) ou 0,5 (kg)"></label>
       <p class="msg erro" id="cad-erro" hidden></p>
@@ -1245,12 +1254,64 @@ function aplicarTipoCadastro() {
   $("btn-cad-salvar").textContent = t ? "Salvar transformação" : "Salvar produção";
   conferirCodigo(); conferirOrigem();
 }
+/* Busca de produto nos campos de código (pedido do Shimada em 10/12/2026): digitando o código ou
+   um pedaço do nome, aparece a lista baixada do Cloudfy; o toque põe o código de referência no campo. */
+const semAcento = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function buscarProdutos(texto, max = 8) {
+  const t = semAcento(texto).trim();
+  if (!t || !E.produtos) return { lista: [], total: 0 };
+  const palavras = t.split(/\s+/), achados = [];
+  for (const p of E.produtos) {
+    const nome = semAcento(p.n), alvo = `${p.c} ${nome}`;
+    if (!palavras.every((w) => alvo.includes(w))) continue;
+    achados.push({ p, nota: p.c === t ? 0 : String(p.c).startsWith(t) ? 1 : nome.startsWith(t) ? 2 : 3 });
+  }
+  achados.sort((a, b) => a.nota - b.nota || String(a.p.n).localeCompare(String(b.p.n), "pt-BR"));
+  return { lista: achados.slice(0, max).map((x) => x.p), total: achados.length };
+}
+function avisoDeNome(alvo, texto) {
+  if (!E.produtos) { alvo.textContent = "Baixe a lista de produtos para procurar pelo nome."; alvo.className = "cad-produto aviso"; return; }
+  if (buscarProdutos(texto, 1).total) { alvo.textContent = "Toque no produto da lista para escolher."; alvo.className = "cad-produto aviso"; return; }
+  alvo.textContent = "✗ Nenhum produto com esse nome ou código na lista do Cloudfy."; alvo.className = "cad-produto ruim";
+}
+function fecharSugestoes(campo) { const c = $(`${campo}-sug`); c.hidden = true; c.innerHTML = ""; }
+function desenharSugestoes(campo) {
+  const txt = $(campo).value.trim(), caixa = $(`${campo}-sug`), { lista, total } = buscarProdutos(txt);
+  // nada a sugerir, ou o código digitado já é o único produto que casa
+  if (!lista.length || (total === 1 && lista[0].c === txt)) { fecharSugestoes(campo); return; }
+  caixa.innerHTML = lista.map((p) => `<button class="sugestao" type="button" data-cod="${esc(p.c)}"><b>${esc(p.c)}</b>${esc(p.n)} <small>(${esc(p.u)})</small></button>`).join("")
+    + (total > lista.length ? `<p>Mais ${(total - lista.length).toLocaleString("pt-BR")} produto${total - lista.length === 1 ? "" : "s"}: continue digitando para afinar.</p>` : "");
+  caixa.querySelector(".sugestao").classList.add("ativa"); // o Enter escolhe a marcada (a primeira, até mexer nas setas)
+  caixa.hidden = false;
+}
+function ligarBusca(campo, conferir) {
+  const inp = $(campo), caixa = $(`${campo}-sug`);
+  const escolher = (b) => { inp.value = b.dataset.cod; fecharSugestoes(campo); conferir(); };
+  inp.addEventListener("keydown", (ev) => {
+    const itens = caixa.hidden ? [] : [...caixa.querySelectorAll(".sugestao")], i = itens.findIndex((b) => b.classList.contains("ativa"));
+    if (ev.key === "Enter") { // Enter nestes campos preenche o código; nunca salva o cadastro sem querer
+      ev.preventDefault();
+      if (itens.length) escolher(itens[Math.max(i, 0)]);
+    } else if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && itens.length) {
+      ev.preventDefault();
+      const j = (i + (ev.key === "ArrowDown" ? 1 : -1) + itens.length) % itens.length;
+      itens.forEach((b, k) => b.classList.toggle("ativa", k === j)); itens[j].scrollIntoView({ block: "nearest" });
+    } else if (ev.key === "Escape") fecharSugestoes(campo);
+  });
+  inp.addEventListener("input", () => desenharSugestoes(campo));
+  inp.addEventListener("focus", () => desenharSugestoes(campo));
+  inp.addEventListener("blur", () => setTimeout(() => fecharSugestoes(campo), 200));
+  caixa.addEventListener("pointerdown", (ev) => ev.preventDefault()); // o toque na lista não tira o foco do campo
+  caixa.addEventListener("click", (ev) => {
+    const b = ev.target.closest("[data-cod]"); if (b) escolher(b);
+  });
+}
 /** Transformação: o produto que sai só precisa existir no Cloudfy (confere na lista baixada). */
 function conferirOrigem() {
   const cod = $("cad-origem").value.trim(), alvo = $("cad-origem-produto");
   $("cad-origem-und").textContent = "";
   if (!cod) { alvo.textContent = ""; alvo.className = "cad-produto"; return; }
-  if (!/^\d+$/.test(cod)) { alvo.textContent = "O código de referência tem só números."; alvo.className = "cad-produto ruim"; return; }
+  if (!/^\d+$/.test(cod)) { avisoDeNome(alvo, cod); return; }
   if (!E.produtos) { alvo.textContent = "Baixe a lista de produtos para conferir o código na hora."; alvo.className = "cad-produto aviso"; return; }
   const p = E.produtos.find((x) => x.c === cod);
   if (!p) { alvo.textContent = `✗ ${cod} não existe na lista do Cloudfy.`; alvo.className = "cad-produto ruim"; return; }
@@ -1317,7 +1378,7 @@ function conferirCodigo() {
   const cod = $("cad-codigo").value.trim(), alvo = $("cad-produto");
   ultimaConferencia = null; $("cad-und").textContent = "";
   if (!cod) { alvo.textContent = ""; alvo.className = "cad-produto"; return; }
-  if (!/^\d+$/.test(cod)) { alvo.textContent = "O código de referência tem só números."; alvo.className = "cad-produto ruim"; return; }
+  if (!/^\d+$/.test(cod)) { avisoDeNome(alvo, cod); return; }
   if (!E.produtos) { alvo.textContent = "Baixe a lista de produtos para conferir o código na hora."; alvo.className = "cad-produto aviso"; return; }
   const p = E.produtos.find((x) => x.c === cod);
   if (!p) { alvo.textContent = `✗ ${cod} não existe na lista do Cloudfy.`; alvo.className = "cad-produto ruim"; return; }
@@ -1362,6 +1423,7 @@ async function salvarCadastro(ev) {
     : !d.produto ? (transf ? "o código do que entra" : "o código de referência") : !(d.quantidade > 0) ? (transf ? "quanto entra por toque" : "quanto 1 unidade vale") : null;
   if (falta) { erro.textContent = `Falta ${falta}.`; erro.hidden = false; return; }
   for (const c of transf ? [d.origem_produto, d.produto] : [d.produto]) {
+    if (!/^\d+$/.test(c)) { erro.textContent = `"${c}" não é um código: toque no produto da lista para escolher.`; erro.hidden = false; return; }
     if (E.produtos && !E.produtos.find((x) => x.c === c)) { erro.textContent = `O código ${c} não existe na lista do Cloudfy.`; erro.hidden = false; return; }
   }
   if (transf && d.origem_produto === d.produto) { erro.textContent = "O que sai não pode ser o mesmo produto que entra."; erro.hidden = false; return; }
@@ -1810,6 +1872,7 @@ $("btn-baixar").addEventListener("click", baixarProdutos);
 $("btn-atualizar-producoes").addEventListener("click", atualizarProducoes);
 $("cad-codigo").addEventListener("input", conferirCodigo);
 $("cad-origem").addEventListener("input", conferirOrigem);
+ligarBusca("cad-codigo", conferirCodigo); ligarBusca("cad-origem", conferirOrigem);
 document.querySelectorAll('input[name="cad-tipo"]').forEach((r) => r.addEventListener("change", aplicarTipoCadastro));
 $("cad-rotulo").addEventListener("input", () => { const p = E.produtos && E.produtos.find((x) => x.c === $("cad-codigo").value.trim()); if (p && tipoCadastro() === "producao") sugerirQuantidade(p.u); });
 $("cad-qtd").addEventListener("input", () => { qtdAutomatica = !$("cad-qtd").value.trim(); });
