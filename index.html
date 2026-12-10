@@ -164,6 +164,7 @@ input:focus { border-color: var(--laranja); outline: none; }
   background: var(--laranja); color: var(--sobre-laranja); font: 600 17px/34px var(--mono); text-align: center;
   box-shadow: 0 2px 6px rgba(0,0,0,.25); pointer-events: none;
 }
+.tecla-qtd.peso { font-size: 14px; padding: 0 10px; }
 .tecla-menos {
   position: absolute; left: -6px; top: -8px; width: 38px; height: 38px; border-radius: 999px; border: 0;
   background: var(--marrom); color: #FFF8E7; font-size: 26px; font-weight: 900; line-height: 1;
@@ -470,7 +471,7 @@ input.campo-codigo { text-align: center; font: 600 26px var(--mono); letter-spac
   <dialog class="qtd-caixa" id="qtd-caixa" aria-labelledby="qtd-titulo">
     <form id="qtd-form" novalidate>
       <h2 id="qtd-titulo">Quantidade</h2>
-      <label for="qtd-valor">Quantas unidades? (de 0 a 100)</label>
+      <label for="qtd-valor" id="qtd-rotulo">Quantas unidades? (de 0 a 100)</label>
       <input id="qtd-valor" type="number" inputmode="numeric" pattern="[0-9]*" min="0" max="100" step="1" autocomplete="off">
       <p class="msg alerta" id="qtd-aviso" hidden></p>
       <div class="qtd-botoes">
@@ -851,15 +852,22 @@ function ir(tela) {
 }
 
 /* ============================================================ barra de baixo */
+/** Transformação: o peso total do extrato, por unidade do que entra ("4,5 kg" ou "4,5 kg + 12 und"). */
+function pesoTotal() {
+  const soma = new Map();
+  for (const l of linhasDoExtrato()) { const u = undMin(l.unidade); soma.set(u, r4((soma.get(u) || 0) + contaTransf(l).entra)); }
+  return [...soma].map(([u, q]) => `${fmtQ(q)} ${u}`).join(" + ");
+}
 function barra() {
   const b = $("barra-dentro");
   const total = totalUnidades(), nLinhas = linhasDoExtrato().length;
+  const transf = E.modo === "transformacao" && total > 0;
   if (E.tela === "pdv") {
-    b.innerHTML = `<div class="resumo"><b>${total} un</b><small>${nLinhas ? `${nLinhas} ${nLinhas === 1 ? "item" : "itens"}` : "nada somado"}</small></div>
+    b.innerHTML = `<div class="resumo"><b>${transf ? esc(pesoTotal()) : `${total} un`}</b><small>${nLinhas ? `${transf ? `${total} ${total === 1 ? "toque" : "toques"} · ` : ""}${nLinhas} ${nLinhas === 1 ? "item" : "itens"}` : "nada somado"}</small></div>
       <button class="btn btn-pri" id="btn-extrato" type="button" ${total ? "" : "disabled"}>Enviar</button>`;
     $("btn-extrato").addEventListener("click", abrirExtrato);
   } else if (E.tela === "extrato") {
-    b.innerHTML = `<div class="resumo"><b>${total} un</b><small>no extrato</small></div>
+    b.innerHTML = `<div class="resumo"><b>${transf ? esc(pesoTotal()) : `${total} un`}</b><small>no extrato</small></div>
       <button class="btn btn-pri" id="btn-lancar" type="button" ${total && !E.enviando ? "" : "disabled"}>${E.enviando ? "Lançando…" : "Lançar no Cloudfy"}</button>`;
     $("btn-lancar").addEventListener("click", lancar);
   } else if (E.tela === "resultado" && E.ultimo) {
@@ -913,11 +921,18 @@ function desenharPdv() {
   $("teclado").querySelectorAll(".tecla-caixa").forEach(ligarTecla);
 }
 
+/** Transformação: o peso (na unidade do que entra) que os toques representam, ou o que foi digitado. */
+const pesoDaTecla = (v, n) => contaTransf({ ...v, unidades: n }).entra;
 function tecla(v) {
   const n = E.carrinho.get(v.id) || 0;
-  return `<button class="tecla${n ? " tem" : ""}" type="button" data-mais="${v.id}" aria-label="${esc(nomeDaLinha(v))}: ${n} no extrato. Toque para somar 1; segure para digitar a quantidade.">
+  // transformação: o selo mostra o peso dos toques (pedido do Shimada em 10/12/2026), não a contagem
+  const peso = tipoDe(v) === "transformacao";
+  const selo = peso ? `${fmtQ(pesoDaTecla(v, n))} ${esc(undMin(v.unidade))}` : String(n);
+  const dica = peso ? `${n ? `${selo} no extrato (${n} ${n === 1 ? "toque" : "toques"})` : "nada no extrato"}. Toque para somar ${esc(v.rotulo || "uma porção")}; segure para digitar o peso.`
+    : `${n} no extrato. Toque para somar 1; segure para digitar a quantidade.`;
+  return `<button class="tecla${n ? " tem" : ""}" type="button" data-mais="${v.id}" aria-label="${esc(nomeDaLinha(v))}: ${dica}">
       <span class="tecla-nome">${esc(v.item)}</span><span class="tecla-var">${esc(v.rotulo || "un")}</span></button>
-    ${n ? `<span class="tecla-qtd">${n}</span><button class="tecla-menos" type="button" data-menos="${v.id}" aria-label="Tirar 1 de ${esc(nomeDaLinha(v))}">−</button>` : ""}`;
+    ${n ? `<span class="tecla-qtd${peso ? " peso" : ""}">${selo}</span><button class="tecla-menos" type="button" data-menos="${v.id}" aria-label="Tirar 1 de ${esc(nomeDaLinha(v))}">−</button>` : ""}`;
 }
 
 // Toque = soma 1. Segurar (meio segundo) = abre a caixa para digitar a quantidade (Shimada, 24/11/2026).
@@ -945,7 +960,13 @@ function ligarTecla(caixa) {
 function somar(id, d) {
   const n = Math.max(0, Math.min(MAX_UNIDADES, (E.carrinho.get(id) || 0) + d));
   if (n) E.carrinho.set(id, n); else E.carrinho.delete(id);
-  if (d) E.destino.delete(id); // a contagem mudou: o peso corrigido valia para a contagem anterior
+  if (d) {
+    // transformação com peso digitado: o toque soma (ou tira) uma porção desse peso (10/12/2026); no resto,
+    // a contagem mudou e o peso corrigido valia para a contagem anterior
+    const v = E.variedades.find((x) => x.id === id), txt = E.destino.get(id);
+    const novo = txt !== undefined && n > 0 && tipoDe(v) === "transformacao" ? r4(numBR(txt) + d * Number(v.quantidade)) : NaN;
+    if (novo > 0 && novo !== r4(n * Number(v.quantidade))) E.destino.set(id, fmtQ(novo)); else E.destino.delete(id);
+  }
   mexeu();
   if (E.tela === "pdv") desenharAbas();
   const caixa = $(`caixa-${id}`);
@@ -962,13 +983,37 @@ function somar(id, d) {
 /* ============================================================ caixa de quantidade (segurar) */
 const MAX_UNIDADES = 100; // trava pedida pelo Shimada (24/11/2026): no máximo 100 por quadrado
 function definir(id, n) { somar(id, n - (E.carrinho.get(id) || 0)); }
+const r4 = (x) => Math.round(Number(x) * 1e4) / 1e4;
+/** Transformação, segurar o quadrado: o peso digitado vale; os toques viram o mais perto desse peso (no mínimo 1). */
+function definirPeso(id, kg) {
+  const v = E.variedades.find((x) => x.id === id), q = Number(v.quantidade);
+  if (!(kg > 0)) { E.carrinho.delete(id); E.destino.delete(id); }
+  else {
+    const n = Math.max(1, Math.min(MAX_UNIDADES, Math.round(kg / q)));
+    E.carrinho.set(id, n);
+    if (r4(kg) === r4(n * q)) E.destino.delete(id); else E.destino.set(id, fmtQ(r4(kg)));
+  }
+  somar(id, 0);
+}
 
 function abrirQuantidade(id) {
   const v = E.variedades.find((x) => x.id === id);
   if (!v) return;
   E.qtdId = id;
+  E.qtdPeso = tipoDe(v) === "transformacao"; // transformação: digita o peso (pedido do Shimada em 10/12/2026)
   $("qtd-titulo").textContent = nomeDaLinha(v);
-  $("qtd-valor").value = E.carrinho.get(id) || "";
+  const campo = $("qtd-valor"), n = E.carrinho.get(id) || 0;
+  if (E.qtdPeso) {
+    $("qtd-rotulo").textContent = `Quanto pesou? (em ${undMin(v.unidade)}; cada toque vale ${fmtQ(Number(v.quantidade))})`;
+    campo.type = "text"; campo.inputMode = "decimal"; campo.removeAttribute("pattern");
+    ["min", "max", "step"].forEach((a) => campo.removeAttribute(a));
+    campo.value = n ? fmtQ(pesoDaTecla(v, n)) : "";
+  } else {
+    $("qtd-rotulo").textContent = `Quantas unidades? (de 0 a ${MAX_UNIDADES})`;
+    campo.type = "number"; campo.inputMode = "numeric"; campo.setAttribute("pattern", "[0-9]*");
+    campo.min = "0"; campo.max = String(MAX_UNIDADES); campo.step = "1";
+    campo.value = n || "";
+  }
   $("qtd-aviso").hidden = true;
   if (navigator.vibrate) { try { navigator.vibrate(30); } catch (_) { /* sem vibração */ } }
   const d = $("qtd-caixa");
@@ -985,6 +1030,7 @@ function fecharQuantidade() {
 function avisoQuantidade(t) { $("qtd-aviso").textContent = t; $("qtd-aviso").hidden = false; }
 
 $("qtd-valor").addEventListener("input", () => {
+  if (E.qtdPeso) return;
   const n = Number($("qtd-valor").value);
   if (n > MAX_UNIDADES) { $("qtd-valor").value = MAX_UNIDADES; avisoQuantidade(`O máximo é ${MAX_UNIDADES}.`); }
 });
@@ -992,6 +1038,22 @@ $("qtd-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   if (E.qtdId == null) { fecharQuantidade(); return; }
   const campo = $("qtd-valor"), txt = campo.value.trim();
+  if (E.qtdPeso) {
+    const v = E.variedades.find((x) => x.id === E.qtdId), q = Number(v.quantidade), u = undMin(v.unidade);
+    if (txt === "") { avisoQuantidade("Digite o peso. Para tirar do extrato, digite 0."); return; }
+    const kg = numBR(txt);
+    if (!(kg >= 0)) { avisoQuantidade(`Digite só o número, em ${u}. Ex.: 2,35`); return; }
+    if (kg > 0) {
+      // a faixa que o servidor aceita: o peso entre 20% e 5 vezes o que os toques dariam
+      const n = Math.max(1, Math.min(MAX_UNIDADES, Math.round(kg / q)));
+      if (kg < n * q * 0.2) { avisoQuantidade(`O mínimo aqui é ${fmtQ(r4(q * 0.2))} ${u} (um quinto de um toque).`); return; }
+      if (kg > n * q * 5) { avisoQuantidade(`O máximo aqui é ${fmtQ(r4(MAX_UNIDADES * q))} ${u} (${MAX_UNIDADES} toques).`); return; }
+    }
+    const id = E.qtdId;
+    fecharQuantidade();
+    definirPeso(id, kg);
+    return;
+  }
   // "5." ou "5-" no teclado numérico deixam o campo vazio por dentro (badInput): não pode virar 0
   if (campo.validity && campo.validity.badInput) { avisoQuantidade(`Digite só números inteiros, de 0 a ${MAX_UNIDADES}.`); return; }
   if (txt === "") { avisoQuantidade("Digite a quantidade. Para tirar do extrato, digite 0."); return; }
@@ -1040,7 +1102,7 @@ function desenharExtrato() {
           <div class="passo"><button type="button" data-ext="${l.id}" data-d="-1" aria-label="Tirar 1">−</button><output class="num">${l.unidades}</output><button type="button" data-ext="${l.id}" data-d="1" aria-label="Somar 1">+</button></div>
           ${transf ? linhaTransf(l) : ""}
         </div>`).join("") : `<p class="vazio">O extrato está vazio. Volte e toque nos itens.</p>`}
-      <div class="cupom-total"><span>Total</span><b>${total} un</b></div>
+      <div class="cupom-total"><span>Total</span><b>${transf && total ? esc(pesoTotal()) : `${total} un`}</b></div>
     </div>`;
   $("cupom").querySelectorAll("[data-ext]").forEach((b) => b.addEventListener("click", () => somar(Number(b.dataset.ext), Number(b.dataset.d))));
   // digitar o que entrou não redesenha o extrato (o campo não perde o foco): só guarda e atualiza a dica
@@ -1366,6 +1428,23 @@ async function baixarProdutos() {
   } finally { b.disabled = false; b.textContent = "Baixar lista de produtos"; }
 }
 let tConferir = null, ultimaConferencia = null, qtdAutomatica = true;
+/** Porção padrão -> quanto vale um toque, na unidade do produto que entra (pedido do Shimada em 10/12/2026):
+    "500 g" em kg -> 0,5 · "1,5 kg" em gr -> 1500 · "200 ml" em lt -> 0,2 · "12 un" em und -> 12 · "10 × 30 g" -> 0,3.
+    null se a porção não diz a quantidade ou a unidade não combina com a do produto. */
+function qtdDaPorcao(rotulo, unidade) {
+  const t = String(rotulo || "").toLowerCase().replace(",", ".");
+  const m = t.match(/(?:(\d+)\s*[x×]\s*)?(\d+(?:\.\d+)?)\s*(kg|g|gr|ml|l|lt|un|und|unid|unidades?)\b/);
+  if (!m) return null;
+  const v = parseFloat(m[2]) * (m[1] ? parseInt(m[1], 10) : 1), s = m[3], u = String(unidade || "").toUpperCase();
+  if (["kg", "g", "gr"].includes(s)) { const kg = s === "kg" ? v : v / 1000; return u === "KG" ? r4(kg) : ["GR", "G"].includes(u) ? r4(kg * 1000) : null; }
+  if (["l", "lt", "ml"].includes(s)) { const l = s === "ml" ? v / 1000 : v; return ["LT", "L"].includes(u) ? r4(l) : u === "ML" ? r4(l * 1000) : null; }
+  return ["UND", "UN", "UNID"].includes(u) ? r4(v) : null;
+}
+/** Transformação: põe no "Quanto cada toque vale" o que a porção padrão diz. forcar = a porção acabou de mudar. */
+function sugerirPelaPorcao(unidade, forcar) {
+  const q = qtdDaPorcao($("cad-rotulo").value, unidade);
+  if (q && (forcar || qtdAutomatica)) { $("cad-qtd").value = fmtNum(q); qtdAutomatica = true; }
+}
 function sugerirQuantidade(unidade) {
   if (!qtdAutomatica) return;
   const u = String(unidade || "").toUpperCase();
@@ -1385,6 +1464,7 @@ function conferirCodigo() {
   $("cad-und").textContent = `(em ${p.u.toLowerCase()})`;
   if (tipoCadastro() === "transformacao") { // o que entra só precisa existir: sem ficha técnica
     alvo.textContent = `✓ ${p.c} ${p.n} (${p.u})`; alvo.className = "cad-produto ok";
+    sugerirPelaPorcao(p.u, false);
     if ($("cad-origem").value.trim()) conferirOrigem();
     return;
   }
@@ -1876,7 +1956,11 @@ $("cad-codigo").addEventListener("input", conferirCodigo);
 $("cad-origem").addEventListener("input", conferirOrigem);
 ligarBusca("cad-codigo", conferirCodigo); ligarBusca("cad-origem", conferirOrigem);
 document.querySelectorAll('input[name="cad-tipo"]').forEach((r) => r.addEventListener("change", aplicarTipoCadastro));
-$("cad-rotulo").addEventListener("input", () => { const p = E.produtos && E.produtos.find((x) => x.c === $("cad-codigo").value.trim()); if (p && tipoCadastro() === "producao") sugerirQuantidade(p.u); });
+$("cad-rotulo").addEventListener("input", () => {
+  const p = E.produtos && E.produtos.find((x) => x.c === $("cad-codigo").value.trim());
+  if (!p) return;
+  if (tipoCadastro() === "producao") sugerirQuantidade(p.u); else sugerirPelaPorcao(p.u, true);
+});
 $("cad-qtd").addEventListener("input", () => { qtdAutomatica = !$("cad-qtd").value.trim(); });
 $("form-cad").addEventListener("submit", salvarCadastro);
 $("data").addEventListener("change", (ev) => { E.data = ev.target.value || hojeISO(); mexeu(); desenharExtrato(); });
